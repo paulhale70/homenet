@@ -76,13 +76,15 @@ One tap starts or stops the phone feed; you never need to type in Termux.
 | --- | --- |
 | homenet survey (green) | Stops any copy already running, gets the newest `phone.py` from the PC, then sends a reading every 3 seconds and the networks it hears every 30 seconds. Keeps going with the screen off |
 | homenet stop (red) | Stops the feed, lets the phone sleep, and shows a "Phone feed stopped" notification |
-| homenet page (blue) | Opens the homenet page in Chrome |
+| homenet page (blue) | Opens the homenet page in Chrome, using the link with the key, so Chrome is always let in |
 
 While the feed runs, the Wi-Fi tab's **Phone** card shows the phone's network, signal, band, channel and speed, plus the networks it hears.
 
 **Out of reach is fine.** If the phone can't reach the PC (outside, out of Wi-Fi range, PC asleep, homenet closed), it keeps taking readings and saves them on the phone, up to about two days' worth. It sends them as soon as it can reach the PC again.
 
 Tap **homenet stop** when you're done: the feed keeps the phone awake and uses some battery.
+
+Swiping Termux away in the recent-apps screen, or restarting the phone, also stops the feed. Tap **homenet survey** to start it again.
 
 ## Survey rooms
 
@@ -124,6 +126,7 @@ The CSV files open in Excel.
 | "Wrong access key" | The key was replaced. Run `python phone.py --reset` and type the new link |
 | Tapping homenet survey does nothing | Allow Termux to **Appear on top** in Android's app settings |
 | The buttons are missing from the touch-and-hold menu | Open the Termux:Widget app and tap **Create shortcuts** |
-| The phone page shows "needs the access key" | Open the key link from the Tools tab once in the phone's browser |
+| The phone page shows "needs the access key" | Open it with the **homenet page** button, or open the key link from the Tools tab once in the phone's browser. If the button still shows it, tap **homenet survey** once: it updates the buttons |
+| The phone card stopped updating | Termux was swiped away or the phone restarted. Tap **homenet survey** again; readings saved meanwhile are sent then |
 | Packet capture is greyed out | Start homenet with `web --admin` and approve the Windows prompt |
 | Installing a Termux app over USB fails on a Samsung phone | Samsung Auto Blocker blocks it. Turn it off for the install, then back on |
