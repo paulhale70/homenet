@@ -67,7 +67,7 @@ def test_page_links_the_manifest_and_icon(lan_server):  # noqa: F811
 
 def test_shortcuts_are_made_with_icons(tmp_path, monkeypatch):
     phone = load_phone_script()
-    opener = FakeOpener({"/icon-survey.png": b"S", "/icon-stop.png": b"X", "/icon-192.png": b"P"})
+    opener = FakeOpener({"/icon-survey.png": b"S", "/icon-stop.png": b"X", "/icon-192.png": b"P", "/icon-room.png": b"R"})
     monkeypatch.setattr(phone, "OPENER", opener)
     me = "/data/data/com.termux/files/home/phone.py"  # only written into the scripts, never opened
     (tmp_path / "dyn" / "icons").mkdir(parents=True)  # left by an older version
@@ -75,9 +75,12 @@ def test_shortcuts_are_made_with_icons(tmp_path, monkeypatch):
     made = phone.install_shortcuts(CFG, me=me, home=str(tmp_path / ".shortcuts"), dynamic=str(tmp_path / "dyn"))
     home, dyn = tmp_path / ".shortcuts", tmp_path / "dyn"
     survey, stop, page = home / "homenet survey", home / "tasks" / "homenet stop", home / "tasks" / "homenet page"
-    copies = [dyn / "homenet survey", dyn / "tasks" / "homenet stop", dyn / "tasks" / "homenet page"]
-    assert sorted(made) == sorted(map(str, [survey, stop, page] + copies))
-    assert [c.read_text() for c in copies] == [f.read_text() for f in (survey, stop, page)]
+    room = home / "homenet room"
+    copies = [dyn / "homenet survey", dyn / "tasks" / "homenet stop", dyn / "tasks" / "homenet page", dyn / "homenet room"]
+    assert sorted(made) == sorted(map(str, [survey, stop, page, room] + copies))
+    assert [c.read_text() for c in copies] == [f.read_text() for f in (survey, stop, page, room)]
+    assert f"python {me} --room\n" in room.read_text()  # in a terminal (not tasks/), so its progress shows
+    assert (home / "icons" / "homenet room.png").read_bytes() == b"R"
     assert not (dyn / "icons").exists()  # files there would show up as extra buttons
     for f in (survey, stop, page):
         text = f.read_text()

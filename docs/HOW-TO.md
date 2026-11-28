@@ -64,7 +64,7 @@ These steps are for an Android phone. iPhones can open the page but can't send W
    ```
 
 5. When asked, type the same link with the key. It's saved in `~/.homenet-phone.json`.
-6. Open the **Termux:Widget** app and tap **Create shortcuts**. Then touch and hold the **Termux:Widget** icon and drag **homenet survey**, **homenet stop** and **homenet page** onto your home screen.
+6. Open the **Termux:Widget** app and tap **Create shortcuts**. Then touch and hold the **Termux:Widget** icon and drag **homenet survey**, **homenet stop**, **homenet page** and **homenet room** onto your home screen.
 
 Keep the key private. `python -m homenet phone key --new` on the PC replaces it; then run `python phone.py --reset` on the phone and type the new link.
 
@@ -77,6 +77,7 @@ One tap starts or stops the phone feed; you never need to type in Termux.
 | homenet survey (green) | Stops any copy already running, gets the newest `phone.py` from the PC, then sends a reading every 3 seconds and the networks it hears every 30 seconds. Keeps going with the screen off |
 | homenet stop (red) | Stops the feed, lets the phone sleep, and shows a "Phone feed stopped" notification |
 | homenet page (blue) | Opens the homenet page in Chrome, using the link with the key, so Chrome is always let in |
+| homenet room (purple) | Surveys the room you're in: pick it from today's rooms or type a new name, stay put about 30 seconds, and a notification shows the result. Starts the feed first if it isn't running |
 
 While the feed runs, the Wi-Fi tab's **Phone** card shows the phone's network, signal, band, channel and speed, plus the networks it hears.
 
@@ -90,12 +91,18 @@ Swiping Termux away in the recent-apps screen, or restarting the phone, also sto
 
 The survey finds Wi-Fi dead spots room by room. Measure with a laptop, or carry the phone with the feed running.
 
+**Quickest, with the phone:** in each room, tap **homenet room**, pick or type the room's name, and keep the screen on while it records (about 30 seconds). A notification shows the room's signal and verdict. Then ask for the report on the Survey tab.
+
+**From the Survey tab:**
+
 1. Tap **homenet survey** on the phone (skip this when measuring with the laptop).
 2. Open the **Survey** tab, on the phone's page or the PC. Choose **Measure with the phone** or this PC.
 3. Go to the first room and stand where you'd normally use it. Type the room's name, for example `Kitchen`, and press **Start room**.
 4. Stay still for about 30 seconds. Recording pauses by itself when the room is done.
 5. Repeat in each room, including the garden or garage.
 6. Press **Write report**. It lists rooms strongest first, with a verdict and a **What to do** box.
+
+Keep the phone's screen on while a room records: with the screen off, Android can repeat an old reading. homenet notices this, pauses the room until the screen is back on, and marks rooms whose signal never changed as "may be stale".
 
 Re-using a room name adds readings to it, and a survey continues all day. Pings and loss come from the PC, so they're blank for rooms the phone measured. A phone and a PC can read a few dB apart, so compare rooms measured by the same device.
 

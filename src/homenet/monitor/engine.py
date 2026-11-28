@@ -267,6 +267,20 @@ class Monitor:
         self.notice(message)
         return message
 
+    def phone_room(self, room: str | None = None) -> dict:
+        """For the phone's room button: start recording `room` with the phone (when given), then report the survey's
+        state. Raises ActionError when the room can't start (for example, the phone feed isn't running)."""
+        with self.lock:
+            message = self._survey_start({"room": room, "source": "phone"}) if room else None
+            s = self._survey().status()
+        if message:
+            self.notice(message)
+        here = next((r for r in s["rooms"] if r["room"] == s["current"]), None)
+        return {"rooms": [r["room"] for r in s["rooms"]], "current": s["current"], "recording": s["recording"],
+                "source": s["source"], "session": s["session"], "target": s["target"],
+                "message": message or s["message"],
+                "result": {k: here[k] for k in ("avg", "verdict", "n", "frozen")} if here else None}
+
     def _snapshot(self, params) -> str:
         path = records.save_snapshot(self.live(), self.cfg.captures)
         return f"Saved snapshot {path} (all the data) and {path.with_suffix('.txt').name} (a summary)."

@@ -17,7 +17,9 @@ sent once it can be reached again, so the PC's phone log has them with the times
     python phone.py --reset       ask for the link again
     python phone.py --update      get the newest copy of this script from the PC
     python phone.py --shortcuts   one-tap home-screen buttons (needs the Termux:Widget app): start the survey
-                                  feed, stop it, open the homenet page
+                                  feed, stop it, open the homenet page, survey a room
+    python phone.py --room        survey one room: asks for its name, records it with this phone, then shows
+                                  the result (starts the feed first if it isn't running)
 """
 
 import json
@@ -45,12 +47,14 @@ OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 SHORTCUTS = os.path.expanduser("~/.shortcuts")  # where Termux:Widget looks for its widgets
 DYNAMIC = os.path.expanduser("~/.termux/widget/dynamic_shortcuts")  # its touch-and-hold app shortcuts
 SHELL = "#!/data/data/com.termux/files/usr/bin/bash\n"
+NEW_ROOM = "New room..."
+ROOM_TIMEOUT = 300  # seconds the room button waits for a room to finish
 
 
-def termux(cmd):
+def termux(cmd, *args, timeout=20):
     """Run a Termux:API command and return its JSON (None if it failed)."""
     try:
-        out = subprocess.run([cmd], capture_output=True, text=True, timeout=20).stdout
+        out = subprocess.run([cmd, *args], capture_output=True, text=True, timeout=timeout).stdout
         data = json.loads(out)
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
@@ -258,6 +262,8 @@ def shortcut_buttons(cfg, me=None):
         # the key link, not the bare page: it gives the browser the cookie (the browser may never have had it, or
         # lost it), then goes on to the page
         "tasks/homenet page": (f"termux-open-url {shlex.quote(cfg['base'] + '/k/' + cfg['key'])}\n", "icon-192.png"),
+        # opens a terminal on purpose: it shows the progress, and a phone whose screen is on gives fresh readings
+        "homenet room": (f"cd {here}\npython {script} --room\n", "icon-room.png"),
     }
 
 
@@ -341,12 +347,128 @@ def only_copy(path=LOCK):
     return True
 
 
+def feed_running(path=LOCK):
+    """True if a phone.py feed holds the lock."""
+    try:
+        import fcntl
+    except ImportError:
+        return False
+    try:
+        f = open(path, "a")
+    except OSError:
+        return False
+    with f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        fcntl.flock(f, fcntl.LOCK_UN)
+    return False
+
+
+def start_feed(me=None):
+    """Start the feed in the background (its own session, so it outlives the room button's terminal)."""
+    me = me or os.path.abspath(__file__)
+    subprocess.run(["termux-wake-lock"], timeout=10, check=False)
+    subprocess.Popen([sys.executable, me], cwd=os.path.dirname(me), stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def ask_room(rooms):
+    """The room name from a Termux dialog: today's rooms to pick from, or a new name. None if cancelled."""
+    names = [r for r in rooms if "," not in r]
+    if names:
+        picked = termux("termux-dialog", "radio", "-t", "Which room?", "-v", ",".join(names + [NEW_ROOM]),
+                        timeout=300)
+        if not isinstance(picked, dict) or picked.get("code") != -1 or not picked.get("text"):
+            return None
+        if picked["text"] != NEW_ROOM:
+            return picked["text"]
+    typed = termux("termux-dialog", "text", "-t", "Room name", "-i", "e.g. Kitchen", timeout=300)
+    if not isinstance(typed, dict) or typed.get("code") != -1:
+        return None
+    return (typed.get("text") or "").strip()[:60] or None
+
+
+def notify(text):
+    try:
+        subprocess.run(["termux-notification", "--id", "homenet-room", "--title", "homenet room", "--content", text],
+                       timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def room(cfg, me=None, wait=time.sleep, clock=time.time):
+    """The room button: pick a room, record it with this phone, show how it went. Returns the result text."""
+    status, state = post(cfg, "/api/phone/room", {})
+    if status != 200:
+        msg = state.get("message") or "Can't reach the PC: is homenet running with --lan?"
+        print(msg)
+        return msg
+    name = ask_room(state.get("rooms") or [])
+    if not name:
+        print("No room chosen.")
+        return None
+    status, state = post(cfg, "/api/phone/room", {"room": name})
+    if status == 400 and not feed_running():
+        print("Starting the phone feed first...")
+        start_feed(me)
+        for _ in range(10):  # its first reading takes a few seconds to reach the PC
+            wait(2)
+            status, state = post(cfg, "/api/phone/room", {"room": name})
+            if status == 200:
+                break
+    if status != 200:
+        msg = state.get("message") or "Can't reach the PC."
+        print(msg)
+        return msg
+    print(state.get("message", ""))
+    print("Keep the screen on and stay put until it's done.")
+    shown, deadline = None, clock() + ROOM_TIMEOUT
+    while clock() < deadline:
+        wait(EVERY)
+        status, state = post(cfg, "/api/phone/room", {})
+        if status != 200:
+            continue  # a blip: keep waiting
+        if state.get("current") != name or state.get("source") != "phone":
+            msg = f"Recording moved on to another room: {state.get('current')}."
+            print("\n" + msg)
+            return msg
+        line = f"{name}: {state.get('session', 0)}/{state.get('target', '?')} readings"
+        if str(state.get("message", "")).startswith("Paused: the phone's signal"):
+            line += "  (screen off? turn it on)"
+        if line != shown:
+            print(line + "    ", end="\r", flush=True)
+            shown = line
+        if not state.get("recording"):
+            r = state.get("result") or {}
+            if state.get("session", 0) < state.get("target", 1):  # paused or stopped from the page
+                msg = state.get("message") or f"{name} stopped."
+            else:
+                msg = f"{name}: {r.get('avg')} dBm, {r.get('verdict')} ({r.get('n')} readings so far)"
+                if r.get("frozen"):
+                    msg += ". The signal never changed: record it again with the screen on"
+            print("\n" + msg)
+            notify(msg)
+            return msg
+    msg = f"{name} didn't finish within {ROOM_TIMEOUT // 60} minutes; see the Survey tab."
+    print("\n" + msg)
+    return msg
+
+
 def main():
     if "--shortcuts" in sys.argv:
         install_shortcuts(load_config("--reset" in sys.argv))
         return
     if "--update" in sys.argv:
         update(load_config("--reset" in sys.argv))
+        return
+    if "--room" in sys.argv:
+        if not shutil.which("termux-dialog"):
+            print("termux-api isn't installed. Run: pkg install termux-api")
+            sys.exit(1)
+        room(load_config("--reset" in sys.argv))
+        time.sleep(3)  # leave the result on screen a moment before the terminal closes
         return
     if not shutil.which("termux-wifi-connectioninfo"):
         print("termux-api isn't installed. Run: pkg install termux-api")

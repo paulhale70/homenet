@@ -32,7 +32,7 @@ LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 STATIC = {"/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/app.css": ("app.css", "text/css; charset=utf-8")}
 # Served without the access key: no secrets, and Chrome fetches the manifest without cookies.
-PUBLIC_IMAGES = ("icon-192.png", "icon-512.png", "icon-survey.png", "icon-stop.png")
+PUBLIC_IMAGES = ("icon-192.png", "icon-512.png", "icon-survey.png", "icon-stop.png", "icon-room.png")
 MANIFEST = {
     "name": "homenet", "short_name": "homenet", "description": "Who's home, Wi-Fi, Bluetooth and network health",
     "start_url": "/", "scope": "/", "display": "standalone", "background_color": "#f6f7f9", "theme_color": "#2b6cb0",
@@ -255,6 +255,23 @@ def make_handler(get_board: Callable[[], dict], monitor=None, token: str = "", s
                       else "connected")
             return self._json(200, {"ok": True, "message": status, "rssi": reading["rssi"]})
 
+        def _phone_room(self):
+            """{'room': name} starts recording that room with the phone; {} just asks how the survey is going."""
+            if self._phone_refused():
+                return
+            data, err = self._body(MAX_BODY)
+            if err:
+                return self._json(err[0], {"ok": False, "message": err[1]})
+            room = data.get("room")
+            if room is not None and not isinstance(room, str):
+                return self._json(400, {"ok": False, "message": "The room name must be text."})
+            from homenet.monitor.engine import ActionError
+            try:
+                state = monitor.phone_room((room or "").strip()[:60] or None)
+            except ActionError as e:
+                return self._json(400, {"ok": False, "message": str(e)})
+            return self._json(200, dict(state, ok=True))
+
         def do_POST(self):  # noqa: N802
             self._body_done = False  # per request, in case the connection is kept open
             if not self._local_host():
@@ -263,6 +280,8 @@ def make_handler(get_board: Callable[[], dict], monitor=None, token: str = "", s
                 return self._phone()
             if self.path.split("?")[0] == "/api/phone/backfill":
                 return self._phone_backfill()
+            if self.path.split("?")[0] == "/api/phone/room":
+                return self._phone_room()
             if not self._signed_in():
                 return self._json(403, {"ok": False, "message": "Open the access key link first."})
             origin = self.headers.get("Origin") or ""
