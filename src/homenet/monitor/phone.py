@@ -4,6 +4,10 @@ The phone posts what Android reports about its own link (and, every 30 s, the ne
 latest reading and a short signal history, and turns frequencies into bands and channels. With a PhoneLog, every
 reading is also written to dated CSV files, including readings the phone saved while it couldn't reach the PC and
 sends later ("backfill").
+
+With the phone's screen off, Android can keep reporting the last signal it measured instead of a fresh one. Real
+readings wobble by a dB or two, so when the signal, link speed and access point stay exactly the same for
+HELD_AFTER seconds, readings are marked "held": they may be stale, and the survey doesn't use them.
 """
 
 from __future__ import annotations
@@ -25,6 +29,27 @@ MAX_AGE = 30 * 86400  # saved readings older than this (by the phone's clock) ar
 SEEN = 50_000         # backfilled reading times remembered, so a resent batch isn't logged twice
 MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 NO_PERMISSION_BSSID = "02:00:00:00:00:00"  # what Android reports without location permission
+# Identical readings for this long count as held. In testing, a phone with its screen on never repeated the same
+# signal, speed and access point for more than 30 s (11 readings); with the screen off it did for 40 s to 4 min.
+HELD_AFTER = 36.0
+HELD_GAP = 15.0       # a gap this long between readings starts the count again
+
+
+class HeldRun:
+    """Tracks a run of identical readings (same access point, signal and link speed), in time order."""
+
+    def __init__(self):
+        self.key = None
+        self.since: float | None = None
+        self.last: float | None = None
+
+    def see(self, t: float, reading: dict) -> bool:
+        """True when this reading continues a run that has lasted HELD_AFTER seconds or more."""
+        key = (reading["bssid"], reading["rssi"], reading["speed"]) if reading["connected"] else None
+        if key is None or key != self.key or self.last is None or not 0 <= t - self.last <= HELD_GAP:
+            self.key, self.since = key, t
+        self.last = t
+        return key is not None and t - self.since >= HELD_AFTER
 
 
 def band_channel(mhz) -> tuple[str | None, int | None]:
@@ -115,7 +140,7 @@ class PhoneLog:
     phone and sent later."""
 
     READINGS = ["time", "how", "connected", "ssid", "bssid", "rssi_dbm", "band", "channel", "speed_mbps", "ip",
-                "networks_heard"]
+                "networks_heard", "held"]
     NETWORKS = ["time", "how", "ssid", "bssid", "rssi_dbm", "band", "channel"]
 
     def __init__(self, folder: Path):
@@ -127,6 +152,11 @@ class PhoneLog:
         self.folder.mkdir(parents=True, exist_ok=True)
         path = self.folder / name
         new = not path.exists() or path.stat().st_size == 0
+        if not new:  # keep the columns a file already has (one written by an older homenet has no 'held')
+            with open(path, newline="", encoding="utf-8") as f:
+                header = next(csv.reader(f), None)
+            if header:
+                fields = header
         with open(path, "a", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
             if new:
@@ -145,7 +175,8 @@ class PhoneLog:
             rows.append({"time": stamp, "how": how, "connected": r["connected"], "ssid": blank(r["ssid"]),
                          "bssid": blank(r["bssid"]), "rssi_dbm": blank(r["rssi"]), "band": blank(r["band"]),
                          "channel": blank(r["channel"]), "speed_mbps": blank(r["speed"]), "ip": blank(r["ip"]),
-                         "networks_heard": "" if scan is None else len(scan)})
+                         "networks_heard": "" if scan is None else len(scan),
+                         "held": "yes" if r.get("held") else ""})
             for n in scan or []:
                 nets.append({"time": stamp, "how": how, "ssid": blank(n["ssid"]), "bssid": blank(n["bssid"]),
                              "rssi_dbm": n["rssi"], "band": n["band"], "channel": blank(n["channel"])})
@@ -171,11 +202,17 @@ class PhoneFeed:
         self.hist: deque = deque(maxlen=HISTORY)
         self.nets: list[dict] = []
         self.nets_at = 0.0
+        self.run = HeldRun()           # live readings
+        self.saved_run = HeldRun()     # readings saved on the phone, in the order they were taken
+        self.held_since: float | None = None
         self.lock = threading.Lock()
 
     def update(self, body) -> dict:
         reading = parse(body)
         now = self.clock()
+        with self.lock:
+            reading["held"] = self.run.see(now, reading)
+            self.held_since = self.run.since if reading["held"] else None
         if self.log:
             try:
                 self.log.write([(now, reading)], "live")
@@ -222,6 +259,9 @@ class PhoneFeed:
                     skipped += 1
                     continue
                 self._remember(t)
+            good.sort(key=lambda g: g[0])
+            for t, r in good:
+                r["held"] = self.saved_run.see(t, r)
             if good:
                 self.backfilled += len(good)
                 self.backfilled_at = now
@@ -234,7 +274,7 @@ class PhoneFeed:
         with self.lock:
             if self.latest is None or self.clock() - self.at > STALE:
                 return None
-            return dict(self.latest, seq=self.seq)
+            return dict(self.latest, seq=self.seq, held_since=self.held_since)
 
     def snapshot(self) -> dict | None:
         with self.lock:
@@ -244,6 +284,7 @@ class PhoneFeed:
             return dict(self.latest, age=round(age), stale=age > STALE, history=list(self.hist),
                         networks=self.nets[:30], networks_age=round(self.clock() - self.nets_at) if self.nets_at else None,
                         heard=len(self.nets),
+                        held_for=round(self.clock() - self.held_since) if self.held_since is not None else None,
                         log=str(self.log.folder) if self.log else None, logged=self.log.rows if self.log else 0,
                         backfilled=self.backfilled,
                         backfilled_age=round(self.clock() - self.backfilled_at) if self.backfilled_at else None)

@@ -21,6 +21,20 @@ DEFAULT_SAMPLES = 10  # samples per room visit (about 30 s at the default 3 s re
 SOURCES = {"pc": "This PC", "phone": "Phone"}
 WAITING_FOR_PHONE = ("Waiting for the phone: run 'python phone.py' in Termux on the phone "
                      "(and start homenet with --lan).")
+HELD = ("Paused: the phone's signal hasn't changed for a while, which usually means its screen is off and Android "
+        "is repeating an old reading. Turn the phone's screen on; recording carries on by itself.")
+FROZEN_RUN = 10  # this many identical phone samples in a row in one room: the report says they may be stale
+
+
+def _frozen(samples: list[dict]) -> int:
+    """The longest run of identical phone samples (access point, signal, speed), or 0 if under FROZEN_RUN."""
+    best = run = 0
+    prev = None
+    for s in samples:
+        key = (s.get("bssid"), s.get("rssi"), s.get("rx")) if s.get("source") == "phone" and s.get("connected") else None
+        run = run + 1 if key is not None and key == prev else (1 if key is not None else 0)
+        prev, best = key, max(best, run)
+    return best if best >= FROZEN_RUN else 0
 
 
 def rssi_verdict(dbm: int | None) -> tuple[str, str]:
@@ -102,6 +116,11 @@ class Survey:
             if phone.get("seq") == self.last_phone:
                 return  # nothing new from the phone since the last sample
             self.last_phone = phone.get("seq")
+            if phone.get("held"):
+                self._drop_held(phone.get("held_since"))
+                return
+            if self.message == HELD:
+                self.message = f"Recording {self.current} with the phone: stay put for about {self.target * 3} s."
             s["connected"] = bool(phone.get("connected"))
             if s["connected"]:
                 s.update(ssid=phone.get("ssid"), bssid=phone.get("bssid"), band=phone.get("band"),
@@ -127,6 +146,20 @@ class Survey:
             self.message = f"{self.current} done. Walk to the next room and start it (or start {self.current} again for more)."
         self.save()
 
+    def _drop_held(self, since: float | None) -> None:
+        """The phone's value froze at `since`: this visit's phone samples from then on were probably stale too."""
+        samples = self.data["rooms"][self.current]["samples"]
+        cut = datetime.fromtimestamp(since).isoformat(timespec="seconds") if since is not None else None
+        dropped = 0
+        while (cut and dropped < self.session and samples and samples[-1].get("source") == "phone"
+               and samples[-1].get("t", "") >= cut):
+            samples.pop()
+            dropped += 1
+        self.session -= dropped
+        self.message = HELD
+        if dropped:
+            self.save()
+
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".json.tmp")
@@ -151,6 +184,7 @@ class Survey:
             "router_ms": mean(pings("router_ms")), "internet_ms": mean(pings("internet_ms")),
             "loss": max((x for x in pings("internet_loss") + pings("router_loss") if x is not None), default=None),
             "ap": ap[0], "band": ap[1], "channel": ap[2], "aps": len(aps), "verdict": label, "cls": cls,
+            "frozen": _frozen(samples),
         }
 
     def summaries(self) -> list[dict]:
@@ -179,6 +213,11 @@ class Survey:
         if lossy:
             out.append(f"{', '.join(r['room'] for r in lossy)} had packet loss despite a decent signal, which usually "
                        "means interference (microwaves, cordless phones, thick walls, neighbours' networks).")
+        frozen = [r for r in rows if r.get("frozen")]
+        if frozen:
+            out.append(f"The phone's signal didn't change at all in {', '.join(r['room'] for r in frozen)}, which "
+                       "usually means its screen was off and Android repeated an old reading. Record "
+                       f"{'that room' if len(frozen) == 1 else 'those rooms'} again with the screen on.")
         best = max((r for r in rows if r["avg"] is not None), key=lambda r: r["avg"], default=None)
         if best and len(rows) > 1:
             out.append(f"Best spot: {best['room']} ({best['avg']} dBm).")
@@ -201,9 +240,11 @@ class Survey:
             ap = f"{r['band'] or ''} ch {r['channel'] or '?'} · {r['ap'] or '?'}" + (
                 f" (+{r['aps'] - 1} more)" if r["aps"] > 1 else "")
             offline = f" ({r['dropped']} offline)" if r["dropped"] else ""
+            stale = (f'<div class="stale">may be stale: {r["frozen"]} identical phone readings</div>'
+                     if r.get("frozen") else "")
             body.append(f"""
       <tr>
-        <td class="room">{html.escape(r['room'])}</td>
+        <td class="room">{html.escape(r['room'])}{stale}</td>
         <td><span class="chip {r['cls']}">{r['verdict']}</span></td>
         <td class="barcell"><div class="bar"><div class="fill {r['cls']}" style="width:{pct}%"></div></div>
             <span class="num">{fmt(r['avg'], ' dBm')}</span></td>
@@ -253,6 +294,7 @@ class Survey:
   .fill.great {{ background:var(--great); }} .fill.good {{ background:var(--good); }}
   .fill.weak {{ background:var(--weak); }} .fill.poor {{ background:var(--poor); }}
   .key {{ color:var(--muted); font-size:13px; }}
+  .stale {{ color:var(--weak); font-size:12px; font-weight:500; }}
 </style></head>
 <body><main>
   <h1>Wi-Fi site survey</h1>
@@ -266,7 +308,8 @@ class Survey:
   <p class="key">Signal: -30 to -60 dBm excellent · -60 to -70 good · -70 to -80 weak · below -80 very weak (closer to
   zero is stronger). Speed is the link rate the device reports (Windows or Android), not an internet speed test. Pings
   and loss come from the PC, so they're shown only for rooms the PC measured. Loss is the worst packet loss seen in that room. A phone and a PC can read a few dB
-  apart in the same spot, so compare rooms measured by the same device.</p>
+  apart in the same spot, so compare rooms measured by the same device. With its screen off, a phone may repeat an
+  old reading: rooms marked "may be stale" should be measured again with the screen on.</p>
 </main></body></html>
 """
 

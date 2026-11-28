@@ -252,6 +252,8 @@ function renderPhone(p) {
       if (h.length) row.appendChild(el('span', `min ${Math.min(...h)}, max ${Math.max(...h)} dBm`, 'meta'));
       c.appendChild(row);
     }
+    if (p.held) c.appendChild(el('p', `The signal hasn't changed for ${p.held_for} s: with its screen off, Android repeats ` +
+      'the last reading, so this may be stale. Turn the phone's screen on for fresh readings.', 'warn'));
     if (p.location_off) c.appendChild(el('p', 'Android hides the network and access point until Termux:API has Location permission and Location is on.', 'warn'));
   }
   if (p.networks.length) {
@@ -419,7 +421,7 @@ function renderSurvey() {
       ['Worst / best', r => `${dash(r.min)} / ${dash(r.max)}`, 'num'], ['Speed', r => r.rx == null ? '—' : r.rx + ' Mbps', 'num'],
       ['Router', r => r.router_ms == null ? '—' : r.router_ms + ' ms', 'num'],
       ['Internet', r => r.internet_ms == null ? '—' : r.internet_ms + ' ms', 'num'],
-      ['Samples', r => r.n + (r.dropped ? ` (${r.dropped} offline)` : ''), 'num'], ['By', r => r.device]]));
+      ['Samples', r => r.n + (r.dropped ? ` (${r.dropped} offline)` : '') + (r.frozen ? ' (may be stale)' : ''), 'num'], ['By', r => r.device]]));
     const ul = el('ul', null, 'plain'); s.advice.forEach(a => ul.appendChild(el('li', a)));
     put('survey-advice', el('h2', 'What to do'), ul);
   } else { put('survey-rooms'); put('survey-advice'); }
