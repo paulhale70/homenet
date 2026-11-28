@@ -27,6 +27,7 @@ TOKEN_HEADER = "X-Homenet-Token"
 MAX_BODY = 4096
 DRAIN_MAX = 256 * 1024  # an unread POST body up to this size is read before answering
 MAX_PHONE_BODY = 64 * 1024
+MAX_PLAN_BODY = 12 * 1024 * 1024  # a floor plan picture (8 MB) as base64
 MAX_BACKFILL_BODY = 4 * 1024 * 1024  # a batch of readings the phone saved while the PC was out of reach
 LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 STATIC = {"/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -42,7 +43,7 @@ MANIFEST = {
 REPORT_NAME = re.compile(r"^survey_[\w-]{1,80}\.html$")
 
 PAGE_CSP = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-REPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+REPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'"
 
 
 def static_text(name: str) -> str:
@@ -173,6 +174,11 @@ def make_handler(get_board: Callable[[], dict], monitor=None, token: str = "", s
                 return self._send(200, pages[path].encode("utf-8"), ctype)
             if path == "/api/board":
                 return self._json(200, get_board())
+            if path.startswith("/plan/") and monitor is not None:
+                got = monitor.plans.image(path[len("/plan/"):])
+                if got:
+                    return self._send(200, got[0], got[1])
+                return self._send(404, b"Not found", "text/plain")
             if path == "/api/live":
                 if monitor is None:
                     return self._json(200, {"monitor": False})
@@ -292,7 +298,8 @@ def make_handler(get_board: Callable[[], dict], monitor=None, token: str = "", s
             path = self.path.split("?")[0]
             if not path.startswith("/api/action/") or monitor is None:
                 return self._json(404, {"ok": False, "message": "No such action."})
-            params, err = self._body(MAX_BODY)
+            name = path[len("/api/action/"):]
+            params, err = self._body(MAX_PLAN_BODY if name == "plan_upload" else MAX_BODY)
             if err:
                 return self._json(err[0], {"ok": False, "message": err[1]})
             from homenet.monitor.engine import ActionError

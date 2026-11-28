@@ -102,6 +102,8 @@ The survey finds Wi-Fi dead spots room by room. Measure with a laptop, or carry 
 5. Repeat in each room, including the garden or garage.
 6. Press **Write report**. It lists rooms strongest first, with a verdict and a **What to do** box.
 
+**Heat map on your floor plan.** Under **Floor plan** on the Survey tab, add a picture of each floor (a photo of a drawing works; PNG or JPEG, up to 8 MB). Pick a recorded room and tap where it is on the plan; its dot takes the colour of its signal. **Write report** then draws a heat map on each floor plan, blending the rooms' signal and fading out where nothing was measured. Room positions carry over to the next day's survey, so you place each room once.
+
 Keep the phone's screen on while a room records: with the screen off, Android can repeat an old reading. homenet notices this, pauses the room until the screen is back on, and marks rooms whose signal never changed as "may be stale".
 
 Re-using a room name adds readings to it, and a survey continues all day. Pings and loss come from the PC, so they're blank for rooms the phone measured. A phone and a PC can read a few dB apart, so compare rooms measured by the same device.
@@ -115,6 +117,7 @@ Everything stays on your PC and phone; nothing is uploaded. On the PC it's all i
 | Phone readings | `phone\phone_<date>.csv` | One row per reading: time, network, access point, signal (dBm), band, channel, speed. The **how** column says `live` or `saved on phone` |
 | Networks the phone heard | `phone\phone_networks_<date>.csv` | One row per access point in each scan, every 30 seconds |
 | Room surveys | `surveys\` | One survey per day, plus its reports |
+| Floor plans | `floorplans\` | The pictures you added, shared by every survey |
 | Snapshots, CSV recordings, captures | `captures\` | Made from the Tools tab |
 | Who's home | `state.json`, `events.log` | Written by the scheduled check |
 | Phone access key | `phone-key.txt` | Shown only on the PC |

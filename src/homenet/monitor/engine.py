@@ -21,6 +21,7 @@ from homenet.monitor.bluetooth import BluetoothPoller
 from homenet.monitor.names import DeviceNames
 from homenet.monitor.phone import PhoneFeed, PhoneLog
 from homenet.monitor.ping import Pinger
+from homenet.monitor.floorplan import Plans, decode_upload
 from homenet.monitor.survey import SOURCES, WAITING_FOR_PHONE, Survey, default_path
 
 LINK_HISTORY = 60
@@ -49,6 +50,7 @@ class Monitor:
         self.alerts = AlertMonitor(cfg.alert_dbm, cfg.event_toasts, cfg.home / "events.log")
         self.capture = capture_mod.PacketCapture(cfg.captures)
         self.survey: Survey | None = None
+        self.plans = Plans(cfg.surveys.parent / "floorplans")  # floor plan pictures, shared by every survey
         self.phone = PhoneFeed(log=PhoneLog(cfg.phone_logs))  # readings from phone.py on an Android phone (web --lan)
         self.csv: records.CsvLog | None = None
         self.lock = threading.RLock()
@@ -240,6 +242,7 @@ class Monitor:
                 "events": list(self.alerts.events)[::-1],
                 "new_events": list(self.state["new_events"]),
                 "survey": self.survey.status() if self.survey else None,
+                "floors": [dict(f, url=f"/plan/{f['id']}") for f in self.plans.floors()],
                 "phone": self.phone.snapshot(),
                 "capture": dict(self.capture.status(), available=self.admin, captures=self.capture_files(),
                                 analysis=dict(self.analysis), report=self.report,
@@ -253,7 +256,7 @@ class Monitor:
     # ---------------------------------------------------------------- actions from the page
     ACTIONS = ("snapshot", "csv_start", "csv_stop", "ble_record_start", "ble_record_stop", "survey_start",
                "survey_pause", "survey_report", "capture_start", "capture_stop", "capture_report", "capture_open",
-               "scan_mode", "open_folder")
+               "scan_mode", "open_folder", "plan_upload", "plan_place", "plan_unplace", "plan_delete")
 
     def action(self, name: str, params: dict | None = None) -> str:
         """Do something the page asked for. Returns a message; raises ActionError when it can't be done."""
@@ -331,6 +334,38 @@ class Monitor:
         if not survey.recording:
             raise ActionError(survey.message)
         return survey.message
+
+    def _plan_upload(self, params) -> str:
+        try:
+            floor = self.plans.add(str(params.get("name") or ""), decode_upload(params.get("image")))
+        except (ValueError, OSError) as e:
+            raise ActionError(str(e)) from None
+        return f"Added the floor plan {floor['name']}. Pick a room, then tap where it is on the plan."
+
+    def _plan_place(self, params) -> str:
+        survey = self._survey()
+        room = str(params.get("room") or "")
+        try:
+            survey.place(room, str(params.get("floor") or ""), params.get("x"), params.get("y"))
+        except ValueError as e:
+            raise ActionError(str(e)) from None
+        return f"Placed {room.strip()} on the plan."
+
+    def _plan_unplace(self, params) -> str:
+        survey = self._survey()
+        room = str(params.get("room") or "")
+        try:
+            survey.unplace(room)
+        except ValueError as e:
+            raise ActionError(str(e)) from None
+        return f"Took {room.strip()} off the plan."
+
+    def _plan_delete(self, params) -> str:
+        try:
+            floor = self.plans.delete(str(params.get("floor") or ""))
+        except ValueError as e:
+            raise ActionError(str(e)) from None
+        return f"Deleted the floor plan {floor['name']}."
 
     def _survey_pause(self, params) -> str:
         survey = self._survey()

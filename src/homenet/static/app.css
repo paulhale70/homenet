@@ -91,6 +91,15 @@ svg.spark { vertical-align:middle; }
 .chip.great { background:var(--ok); color:#fff; border-color:transparent; } .chip.good { background:color-mix(in srgb, var(--ok) 70%, #fff); color:#fff; border-color:transparent; }
 .chip.weak { background:var(--mid); color:#fff; border-color:transparent; } .chip.poor { background:var(--bad); color:#fff; border-color:transparent; }
 .chip.none { background:var(--away); color:#fff; border-color:transparent; }
+.plan-wrap { position:relative; display:inline-block; max-width:100%; cursor:crosshair; margin-top:8px; }
+.plan-wrap img { display:block; max-width:100%; height:auto; border-radius:8px; border:1px solid var(--line); }
+.plan-dot { position:absolute; width:16px; height:16px; border-radius:50%; transform:translate(-50%, -50%);
+  border:2px solid #fff; box-shadow:0 1px 3px rgba(0,0,0,.4); pointer-events:none; }
+.plan-dot.great { background:var(--ok); } .plan-dot.good { background:color-mix(in srgb, var(--ok) 70%, #fff); }
+.plan-dot.weak { background:var(--mid); } .plan-dot.poor { background:var(--bad); } .plan-dot.none { background:var(--away); }
+.plan-dot.picked { outline:3px solid var(--accent); outline-offset:2px; }
+.plan-label { position:absolute; transform:translate(-50%, -150%); font-size:12px; font-weight:600; white-space:nowrap;
+  background:rgba(255,255,255,.85); color:#1d1d1b; border-radius:4px; padding:0 4px; pointer-events:none; }
 ul.plain { margin:6px 0; padding-left:20px; }
 
 /* access points, scans, capture reports */

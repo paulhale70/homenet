@@ -253,7 +253,7 @@ function renderPhone(p) {
       c.appendChild(row);
     }
     if (p.held) c.appendChild(el('p', `The signal hasn't changed for ${p.held_for} s: with its screen off, Android repeats ` +
-      'the last reading, so this may be stale. Turn the phone's screen on for fresh readings.', 'warn'));
+      'the last reading, so this may be stale. Turn the phone\'s screen on for fresh readings.', 'warn'));
     if (p.location_off) c.appendChild(el('p', 'Android hides the network and access point until Termux:API has Location permission and Location is on.', 'warn'));
   }
   if (p.networks.length) {
@@ -425,6 +425,7 @@ function renderSurvey() {
     const ul = el('ul', null, 'plain'); s.advice.forEach(a => ul.appendChild(el('li', a)));
     put('survey-advice', el('h2', 'What to do'), ul);
   } else { put('survey-rooms'); put('survey-advice'); }
+  renderPlan();
   put('reports', live.reports.length ? (() => {
     const ul = el('ul', null, 'plain');
     live.reports.forEach(name => {
@@ -434,6 +435,88 @@ function renderSurvey() {
     });
     return ul;
   })() : el('p', 'No reports yet. Record some rooms, then Write report.', 'empty'));
+}
+
+// the floor plan card: add a picture per floor, then pick a room and tap where it is
+let planFloor = null, planRoom = '', planKey = '';
+function renderPlan() {
+  const floors = live.floors || [], s = live.survey, rooms = s ? s.rooms : [], plan = (s && s.plan) || {};
+  if (!floors.some(f => f.id === planFloor)) planFloor = floors.length ? floors[0].id : null;
+  if (planRoom && !rooms.some(r => r.room === planRoom)) planRoom = '';
+  // rebuild only when something changed, so a chosen file or an open menu survives the 3 s refresh
+  const key = JSON.stringify([floors, planFloor, planRoom, plan, rooms.map(r => [r.room, r.avg, r.cls])]);
+  if (key === planKey) return;
+  planKey = key;
+  const card = el('div', null, 'card');
+  card.appendChild(el('h2', 'Floor plan'));
+  const add = el('div', null, 'row'), file = el('input'), name = el('input'), addBtn = el('button', 'Add floor plan');
+  file.type = 'file'; file.accept = 'image/png,image/jpeg';
+  name.placeholder = 'Floor name, e.g. Ground floor'; name.maxLength = 40;
+  addBtn.type = 'button';
+  addBtn.onclick = () => {
+    const f = file.files[0];
+    if (!f) return toast('Choose a picture of the floor plan first (PNG or JPEG).', true);
+    if (f.size > 8 * 1024 * 1024) return toast('That picture is over 8 MB; use a smaller one.', true);
+    const reader = new FileReader();
+    reader.onload = () => { planKey = ''; act('plan_upload', {name: name.value, image: reader.result}, addBtn); };
+    reader.readAsDataURL(f);
+  };
+  add.append(file, name, addBtn);
+  if (!floors.length) {
+    card.append(el('p', 'Add a picture of each floor (a photo or a drawing). Then place the rooms you recorded on it, ' +
+      'and the report shows a heat map of your Wi-Fi.', 'meta'), add);
+    return put('survey-plan', card);
+  }
+  const bar = el('div', null, 'row');
+  if (floors.length > 1) {
+    const pick = el('select');
+    pick.setAttribute('aria-label', 'Floor');
+    floors.forEach(f => { const o = el('option', f.name); o.value = f.id; o.selected = f.id === planFloor; pick.appendChild(o); });
+    pick.onchange = () => { planFloor = pick.value; planKey = ''; renderPlan(); };
+    bar.appendChild(pick);
+  }
+  const roomPick = el('select');
+  roomPick.setAttribute('aria-label', 'Room to place');
+  const none = el('option', rooms.length ? 'Pick a room to place' : 'Record a room first'); none.value = ''; roomPick.appendChild(none);
+  rooms.forEach(r => {
+    const o = el('option', r.room + (plan[r.room] ? ' (placed)' : ''));
+    o.value = r.room; o.selected = r.room === planRoom; roomPick.appendChild(o);
+  });
+  roomPick.onchange = () => { planRoom = roomPick.value; planKey = ''; renderPlan(); };
+  bar.appendChild(roomPick);
+  if (planRoom && plan[planRoom]) {
+    const off = el('button', 'Take off the plan'); off.type = 'button';
+    off.onclick = () => { planKey = ''; act('plan_unplace', {room: planRoom}, off); };
+    bar.appendChild(off);
+  }
+  const floor = floors.find(f => f.id === planFloor);
+  const del = el('button', 'Delete this floor plan'); del.type = 'button';
+  del.onclick = () => { if (confirm(`Delete the floor plan ${floor.name}?`)) { planKey = ''; act('plan_delete', {floor: floor.id}, del); } };
+  bar.appendChild(del);
+  const wrap = el('div', null, 'plan-wrap'), img = el('img');
+  img.src = floor.url; img.alt = floor.name;
+  wrap.appendChild(img);
+  const byRoom = Object.fromEntries(rooms.map(r => [r.room, r]));
+  Object.entries(plan).filter(([, p]) => p.floor === floor.id).forEach(([room, p]) => {
+    const r = byRoom[room] || {}, left = (100 * p.x) + '%', top = (100 * p.y) + '%';
+    const dot = el('div', null, 'plan-dot ' + (r.cls || 'none') + (room === planRoom ? ' picked' : ''));
+    const label = el('div', room + (r.avg != null ? ` ${r.avg} dBm` : ''), 'plan-label');
+    dot.style.left = label.style.left = left; dot.style.top = label.style.top = top;
+    wrap.append(dot, label);
+  });
+  wrap.onclick = e => {
+    if (!planRoom) return toast('Pick a room first, then tap where it is on the plan.', true);
+    const box = img.getBoundingClientRect();
+    const x = (e.clientX - box.left) / box.width, y = (e.clientY - box.top) / box.height;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return;
+    planKey = '';
+    act('plan_place', {room: planRoom, floor: floor.id, x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000});
+  };
+  const more = el('details'), sum = el('summary', 'Add another floor');
+  more.append(sum, add);
+  card.append(bar, wrap, el('p', 'Pick a room, then tap where it is. Dots are coloured by signal; Write report draws a ' +
+    'heat map from them.', 'meta small'), more);
+  put('survey-plan', card);
 }
 
 // ------------------------------------------------------------------ Tools

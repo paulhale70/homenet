@@ -15,6 +15,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from homenet.monitor.floorplan import Plans, heat_svg
 from homenet.monitor.wifi import connected, dbm_to_pct
 
 DEFAULT_SAMPLES = 10  # samples per room visit (about 30 s at the default 3 s refresh)
@@ -24,6 +25,16 @@ WAITING_FOR_PHONE = ("Waiting for the phone: run 'python phone.py' in Termux on 
 HELD = ("Paused: the phone's signal hasn't changed for a while, which usually means its screen is off and Android "
         "is repeating an old reading. Turn the phone's screen on; recording carries on by itself.")
 FROZEN_RUN = 10  # this many identical phone samples in a row in one room: the report says they may be stale
+
+
+def _position(p) -> bool:
+    """A saved room position: {floor, x, y} with x and y between 0 and 1."""
+    if not isinstance(p, dict) or not isinstance(p.get("floor"), str):
+        return False
+    try:
+        return all(0 <= float(p[k]) <= 1 and not isinstance(p[k], bool) for k in ("x", "y"))
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def _frozen(samples: list[dict]) -> int:
@@ -70,18 +81,65 @@ def _rate(link: dict, key: str) -> int | None:
 
 
 class Survey:
-    def __init__(self, path: Path, target: int = DEFAULT_SAMPLES):
+    def __init__(self, path: Path, target: int = DEFAULT_SAMPLES, plans: Path | None = None):
+        """plans: the floor plan folder (default: floorplans/ next to the surveys folder, as in the data folder)."""
         self.path, self.target = Path(path), max(1, target)
         self.report_path = self.path.with_suffix(".html")
+        self.plans = Plans(plans if plans is not None else self.path.parent.parent / "floorplans")
         self.data = {"created": datetime.now().isoformat(timespec="seconds"), "rooms": {}}
         if self.path.is_file():
             loaded = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict) and isinstance(loaded.get("rooms"), dict):
                 self.data = loaded
+        else:
+            self.data["plan"] = self._earlier_plan()  # rooms are usually where they were last time
+        if not isinstance(self.data.get("plan"), dict):
+            self.data["plan"] = {}
         self.current, self.recording, self.session = None, False, 0
         self.source, self.last_phone = "pc", None
         self.message = (f"Loaded {len(self.data['rooms'])} room(s) from an earlier survey. Add another room."
                         if self.data["rooms"] else "Walk to the first room, type its name and press Start.")
+
+    def _earlier_plan(self) -> dict:
+        """Room positions from the latest earlier survey in the same folder that has any."""
+        for other in sorted(self.path.parent.glob("survey_*.json"), reverse=True):
+            if other == self.path:
+                continue
+            try:
+                plan = json.loads(other.read_text(encoding="utf-8")).get("plan")
+            except (OSError, ValueError, AttributeError):
+                continue
+            if isinstance(plan, dict) and plan:
+                return {k: v for k, v in plan.items() if _position(v)}
+        return {}
+
+    def place(self, room: str, floor: str, x, y) -> None:
+        """Put a room on a floor plan; x and y are fractions (0-1) of the picture's width and height."""
+        room = (room or "").strip()
+        if room not in self.data["rooms"]:
+            raise ValueError("Record that room first, then place it.")
+        if self.plans.get(floor) is None:
+            raise ValueError("That floor plan is gone; add it again.")
+        pos = {"floor": floor, "x": x, "y": y}
+        if not _position(pos):
+            raise ValueError("Tap inside the floor plan.")
+        self.data["plan"][room] = {"floor": floor, "x": round(float(x), 4), "y": round(float(y), 4)}
+        self.save()
+
+    def unplace(self, room: str) -> None:
+        if self.data["plan"].pop((room or "").strip(), None) is None:
+            raise ValueError("That room isn't on a floor plan.")
+        self.save()
+
+    def placed(self, floor: str) -> list[dict]:
+        """The rooms on one floor, with their summaries: {room, x, y, avg, cls}."""
+        rows = {r["room"]: r for r in self.summaries()}
+        out = []
+        for room, pos in self.data["plan"].items():
+            if _position(pos) and pos["floor"] == floor and room in self.data["rooms"]:
+                r = rows.get(room, {})
+                out.append({"room": room, "x": pos["x"], "y": pos["y"], "avg": r.get("avg"), "cls": r.get("cls")})
+        return out
 
     def start_room(self, name: str, source: str = "pc") -> None:
         name = (name or "").strip() or self.current
@@ -227,7 +285,21 @@ class Survey:
         rows = self.summaries()
         return {"file": str(self.path), "report": str(self.report_path) if self.report_path.is_file() else None,
                 "current": self.current, "recording": self.recording, "session": self.session, "source": self.source,
-                "target": self.target, "message": self.message, "rooms": rows, "advice": self.advice(rows)}
+                "target": self.target, "message": self.message, "rooms": rows, "advice": self.advice(rows),
+                "plan": {k: v for k, v in self.data["plan"].items() if _position(v)}}
+
+    def _plan_cards(self) -> str:
+        """A heat map card per floor plan that has rooms on it (the picture is embedded, so the report stands alone)."""
+        cards = []
+        for floor in self.plans.floors():
+            rooms = self.placed(floor["id"])
+            if not rooms:
+                continue
+            svg = heat_svg(floor, rooms, self.plans.data_url(floor))
+            cards.append(f'<div class="card"><h2>{html.escape(floor["name"])}</h2>{svg}'
+                         '<p class="key">Colours blend the signal measured in nearby rooms and fade out where no room '
+                         'was measured. They show the trend, not exact values between rooms.</p></div>')
+        return "".join(cards)
 
     def report_html(self, now: datetime | None = None) -> str:
         rows = self.summaries()
@@ -295,6 +367,8 @@ class Survey:
   .fill.weak {{ background:var(--weak); }} .fill.poor {{ background:var(--poor); }}
   .key {{ color:var(--muted); font-size:13px; }}
   .stale {{ color:var(--weak); font-size:12px; font-weight:500; }}
+  svg.plan {{ display:block; width:100%; height:auto; border-radius:8px; border:1px solid var(--line); }}
+  @media print {{ .card {{ break-inside:avoid; }} }}
 </style></head>
 <body><main>
   <h1>Wi-Fi site survey</h1>
@@ -305,6 +379,7 @@ class Survey:
     <tr><th>Room</th><th>Verdict</th><th>Average signal</th><th>Worst / best</th><th>Speed</th>
         <th>Router ping</th><th>Internet ping</th><th>Loss</th><th>Access point</th><th>Samples</th><th>Measured by</th></tr>{''.join(body)}
   </table></div></div>
+  {self._plan_cards()}
   <p class="key">Signal: -30 to -60 dBm excellent · -60 to -70 good · -70 to -80 weak · below -80 very weak (closer to
   zero is stronger). Speed is the link rate the device reports (Windows or Android), not an internet speed test. Pings
   and loss come from the PC, so they're shown only for rooms the PC measured. Loss is the worst packet loss seen in that room. A phone and a PC can read a few dB
