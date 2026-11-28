@@ -107,7 +107,9 @@ def post(cfg, path, body, timeout=8):
 
 def send(cfg, body):
     """(ok, message, keep): keep means the PC didn't take it but would later, so save it on the phone."""
-    status, data = post(cfg, "/api/phone", body)
+    # short timeout: on the home network the PC answers in milliseconds, and while it's away (asleep, homenet
+    # closed, the firewall dropping packets) every retry would otherwise hold up the readings for 8 s
+    status, data = post(cfg, "/api/phone", body, timeout=3)
     if status is None:
         return False, ("can't reach the PC. Is 'python -m homenet web --lan' running there, and is this phone "
                        "on the same Wi-Fi?"), True
@@ -253,7 +255,9 @@ def shortcut_buttons(cfg, me=None):
             "pkill -INT -f 'phone[.]py'\ntermux-wake-unlock\n"
             "termux-notification --id homenet-phone --title homenet --content 'Phone feed stopped'\n",
             "icon-stop.png"),
-        "tasks/homenet page": (f"termux-open-url {shlex.quote(cfg['base'] + '/')}\n", "icon-192.png"),
+        # the key link, not the bare page: it gives the browser the cookie (the browser may never have had it, or
+        # lost it), then goes on to the page
+        "tasks/homenet page": (f"termux-open-url {shlex.quote(cfg['base'] + '/k/' + cfg['key'])}\n", "icon-192.png"),
     }
 
 

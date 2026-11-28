@@ -85,7 +85,7 @@ def test_shortcuts_are_made_with_icons(tmp_path, monkeypatch):
     assert f"python {me} --update\npython {me}\n" in survey.read_text()
     assert "termux-wake-lock" in survey.read_text() and "termux-wake-unlock" in survey.read_text()
     assert "pkill -INT -f 'phone[.]py'" in stop.read_text()
-    assert "termux-open-url http://192.168.1.10:8765/" in page.read_text()
+    assert "termux-open-url http://192.168.1.10:8765/k/ABCDE-FGHJK\n" in page.read_text()  # sets the cookie
     assert (home / "icons" / "homenet survey.png").read_bytes() == b"S"
     assert (home / "icons" / "homenet stop.png").read_bytes() == b"X"
     if sys.platform != "win32":
