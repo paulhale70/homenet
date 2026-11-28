@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="homenet-token" content="{{TOKEN}}">
+<title>homenet</title>
+<meta name="theme-color" content="#2b6cb0">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>homenet</h1>
+    <span class="meta" id="status">Connecting...</span>
+  </div>
+  <nav id="tabs" role="tablist">
+    <button role="tab" data-tab="home">Who's home</button>
+    <button role="tab" data-tab="wifi">Wi-Fi</button>
+    <button role="tab" data-tab="bluetooth">Bluetooth</button>
+    <button role="tab" data-tab="health">Network health</button>
+    <button role="tab" data-tab="events">Events <span class="badge" id="event-count"></span></button>
+    <button role="tab" data-tab="survey">Survey</button>
+    <button role="tab" data-tab="tools">Tools</button>
+  </nav>
+</header>
+
+<main>
+  <div id="toast" class="toast" hidden></div>
+  <p class="warn" id="no-monitor" hidden>The live monitor isn't running in this copy of homenet, so only "Who's home" has data.</p>
+
+  <section data-panel="home">
+    <div class="meta" id="board-meta">Loading...</div><div id="board-problems"></div>
+    <div class="people" id="people"></div>
+    <h2>Devices</h2><div id="devices"></div>
+    <h2>Unknown devices <span class="meta" id="flagcount"></span></h2><div id="unknown"></div>
+    <p class="meta">Name or ignore devices with <span class="mono">python -m homenet name &lt;number&gt; "Name" --person Someone</span>
+      or <span class="mono">python -m homenet ignore &lt;number&gt;</span>. Who's home comes from the check that runs every few minutes.</p>
+  </section>
+
+  <section data-panel="wifi" hidden>
+    <div id="links"></div>
+    <div id="phone"></div>
+    <h2>Your access points <span class="meta" id="mesh-note"></span></h2><div id="mesh"></div>
+    <h2>Channel advice</h2><div id="advice"></div>
+    <h2>Channel usage <span class="meta">access points per channel</span></h2><div id="usage"></div>
+    <h2>Nearby networks <span class="meta" id="net-count"></span></h2><div id="networks"></div>
+    <h2>Saved Wi-Fi profiles</h2><div id="profiles"></div>
+  </section>
+
+  <section data-panel="bluetooth" hidden>
+    <h2>Paired devices <span class="meta" id="radio"></span></h2><div id="paired"></div>
+    <h2>Nearby Bluetooth LE <span class="meta" id="ble-count"></span></h2><div id="ble"></div>
+  </section>
+
+  <section data-panel="health" hidden>
+    <div id="verdict"></div>
+    <div class="cards" id="pings"></div>
+    <p class="meta">One ping a second to your router and to an internet host, over the last 60 seconds. A slow or lossy
+      router points at Wi-Fi or the local link; a healthy router with a slow internet points at your provider.</p>
+    <h2>Wi-Fi scans and latency</h2>
+    <div class="card" id="scans"></div>
+  </section>
+
+  <section data-panel="events" hidden>
+    <p class="meta" id="events-note"></p>
+    <div id="events"></div>
+  </section>
+
+  <section data-panel="survey" hidden>
+    <div class="card">
+      <h2>Room-by-room survey</h2>
+      <p class="meta">Walk to a room, type its name and press Start. Stay put for about 30 seconds while it records,
+        then move to the next room. Everything is saved as you go; Write report makes a page you can keep.</p>
+      <form id="survey-form" class="row" autocomplete="off">
+        <input id="room" maxlength="60" placeholder="Room name, e.g. Office" aria-label="Room name">
+        <select id="survey-source" aria-label="Measure with">
+          <option value="pc">Measure with this PC</option>
+          <option value="phone">Measure with the phone</option>
+        </select>
+        <button type="submit" class="primary">Start room</button>
+        <button type="button" data-action="survey_pause">Pause / resume</button>
+        <button type="button" data-action="survey_report">Write report</button>
+      </form>
+      <div id="survey-status"></div>
+    </div>
+    <div id="survey-rooms"></div>
+    <div id="survey-advice"></div>
+    <h2>Reports</h2><div id="reports"></div>
+  </section>
+
+  <section data-panel="tools" hidden>
+    <div class="cards">
+      <div class="card">
+        <h3>Snapshot</h3>
+        <p class="meta">Everything on these tabs right now, saved as JSON plus a text summary.</p>
+        <button data-action="snapshot" class="primary">Save snapshot</button>
+      </div>
+      <div class="card">
+        <h3>Record to CSV</h3>
+        <p class="meta" id="csv-status">Write every refresh to a spreadsheet-friendly file.</p>
+        <button data-action="csv_start" id="csv-start">Start recording</button>
+        <button data-action="csv_stop" id="csv-stop">Stop</button>
+      </div>
+      <div class="card">
+        <h3>Record Bluetooth LE adverts</h3>
+        <p class="meta" id="blerec-status">Every raw advertisement heard, one JSON object per line.</p>
+        <button data-action="ble_record_start" id="blerec-start">Start recording</button>
+        <button data-action="ble_record_stop" id="blerec-stop">Stop</button>
+      </div>
+      <div class="card">
+        <h3>Open on your phone</h3>
+        <div id="lan-status" class="meta"></div>
+      </div>
+      <div class="card">
+        <h3>Packet capture</h3>
+        <p class="meta" id="capture-status">This PC's own traffic, saved for Wireshark.</p>
+        <button data-action="capture_start" id="capture-start">Start capture</button>
+        <button data-action="capture_stop" id="capture-stop">Stop and save</button>
+        <p class="meta small">Uses Windows' pktmon. It sees only this PC's traffic, not other devices' or Wi-Fi management frames.</p>
+      </div>
+    </div>
+    <h2>Captures <span class="meta" id="analysis"></span></h2><div id="captures"></div>
+    <div id="report"></div>
+    <h2>Saved files <button class="link" data-action="open_folder" data-folder="captures">Open the folder</button></h2>
+    <div id="files"></div>
+    <h2>Messages</h2><div id="notices"></div>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body></html>

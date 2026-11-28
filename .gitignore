@@ -1,0 +1,14 @@
+.venv/
+.env
+*.env
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+# Data. The real data lives in ~/.home-presence; never commit a copy of it.
+data-local/
+.home-presence/
+state.json
+*.log
